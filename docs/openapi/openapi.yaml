@@ -1,0 +1,415 @@
+openapi: 3.1.0
+info:
+  title: PawSocial API
+  version: 1.0.0
+  description: |
+    PawSocial REST API v1 (Laravel 11 modular monolith backend).
+    Uses UUID primary keys, UTC ISO-8601 timestamps, cursor pagination,
+    short-lived S3 presigned media uploads, and privacy/block enforcement.
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Local development server
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      summary: Service health check
+      security: []
+      responses:
+        '200':
+          description: Service healthy
+  /auth/register:
+    post:
+      summary: Register a new guardian account (13+ age gate enforced)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [display_name, username, email, password, birth_date, accepted_terms]
+              properties:
+                display_name: { type: string, minLength: 2, maxLength: 60 }
+                username: { type: string, minLength: 3, maxLength: 32 }
+                email: { type: string, format: email }
+                password: { type: string, minLength: 8 }
+                birth_date: { type: string, format: date }
+                accepted_terms: { type: boolean }
+      responses:
+        '201': { description: Account created with Sanctum bearer token }
+        '409': { description: Email or username already taken }
+        '422': { description: Validation error or underage guardian }
+  /auth/login:
+    post:
+      summary: Authenticate guardian credentials
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+                remember_me: { type: boolean }
+      responses:
+        '200': { description: Authenticated token bundle }
+        '401': { description: Invalid credentials }
+  /auth/logout:
+    post:
+      summary: Revoke current bearer token
+      responses:
+        '200': { description: Logged out }
+  /auth/refresh:
+    post:
+      summary: Rotate Sanctum bearer token
+      responses:
+        '200': { description: Fresh bearer token issued }
+  /auth/password-reset:
+    post:
+      summary: Request password reset email
+      security: []
+      responses:
+        '200': { description: Reset link dispatched }
+  /auth/verification/resend:
+    post:
+      summary: Resend email verification message
+      security: []
+      responses:
+        '200': { description: Verification sent }
+  /auth/verification/verify:
+    post:
+      summary: Mark verified email on active user
+      responses:
+        '200': { description: Email verified }
+  /auth/verification/email:
+    post:
+      summary: Update pending email before verification
+      responses:
+        '200': { description: Pending email updated }
+  /users/me:
+    patch:
+      summary: Update authenticated guardian profile
+      responses:
+        '200': { description: Profile updated }
+    delete:
+      summary: Schedule guardian account deletion (30-day grace period)
+      responses:
+        '200': { description: Deletion scheduled }
+  /users/me/export:
+    post:
+      summary: Request asynchronous data export archive
+      responses:
+        '202': { description: Export queued }
+  /users/{id}:
+    get:
+      summary: Fetch public guardian profile (returns 403 if private to non-owner)
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: User profile }
+        '403': { description: Private profile }
+  /users/{id}/followers:
+    get:
+      summary: List followers for a user
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Cursor-paginated follower list }
+  /pets:
+    get:
+      summary: List pets owned by authenticated guardian
+      responses:
+        '200': { description: Pet list }
+    post:
+      summary: Create a pet profile using active species taxonomy
+      responses:
+        '201': { description: Pet created }
+  /pets/{id}:
+    get:
+      summary: View pet profile and milestones
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Pet details }
+        '403': { description: Private pet }
+    patch:
+      summary: Update owned pet profile
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Pet updated }
+        '403': { description: Not pet owner }
+    delete:
+      summary: Soft-delete owned pet profile
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Pet deleted }
+  /pets/{id}/milestones:
+    post:
+      summary: Add milestone to owned pet
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Milestone added }
+  /media/upload-sessions:
+    post:
+      summary: Create media upload session (validates MIME type and max bytes)
+      responses:
+        '201': { description: Upload session created }
+  /media/{id}/complete:
+    post:
+      summary: Notify upload completion and queue background sanitization
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Processing queued }
+  /media/{id}/status:
+    get:
+      summary: Check background media processing status
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Processing state and optional signed URL }
+  /feed:
+    get:
+      summary: Cursor-paginated home feed excluding blocked accounts
+      responses:
+        '200': { description: Feed posts }
+  /posts:
+    post:
+      summary: Publish a new post linked to owned pets and uploaded media
+      responses:
+        '201': { description: Post published }
+        '403': { description: Attempted to link unowned pet }
+  /posts/{id}:
+    get:
+      summary: View a single post respecting visibility and block rules
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Post payload }
+        '403': { description: Private or blocked post }
+    delete:
+      summary: Soft-delete own post and queue S3 media cleanup
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Post deleted }
+  /posts/{id}/like:
+    post:
+      summary: Add cheer reaction to post
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Cheer recorded }
+    delete:
+      summary: Remove cheer reaction from post
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Cheer removed }
+  /posts/{id}/comments:
+    get:
+      summary: List published comments on accessible post
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Cursor-paginated comments }
+    post:
+      summary: Create comment or reply on accessible post
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201': { description: Comment created }
+  /posts/{id}/save:
+    post:
+      summary: Bookmark post
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Saved }
+    delete:
+      summary: Remove post bookmark
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Unsaved }
+  /follows:
+    post:
+      summary: Follow a user or pet (idempotent)
+      responses:
+        '201': { description: Followed }
+  /follows/{targetType}/{targetId}:
+    delete:
+      summary: Unfollow a user or pet
+      parameters:
+        - in: path
+          name: targetType
+          required: true
+          schema: { type: string, enum: [user, pet] }
+        - in: path
+          name: targetId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Unfollowed }
+  /species:
+    get:
+      summary: List active species taxonomy
+      security: []
+      responses:
+        '200': { description: Active species list }
+  /explore:
+    get:
+      summary: Explore public posts filtered optionally by species
+      responses:
+        '200': { description: Cursor-paginated explore posts }
+  /search:
+    get:
+      summary: Search public pets, guardians, hashtags, and posts
+      responses:
+        '200': { description: Search result buckets }
+  /hashtags/{tag}:
+    get:
+      summary: Browse normalized hashtag posts
+      parameters:
+        - in: path
+          name: tag
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: Cursor-paginated hashtag posts }
+  /notifications:
+    get:
+      summary: List authenticated user notifications
+      responses:
+        '200': { description: Cursor-paginated notifications with unread count }
+  /notifications/{id}/read:
+    patch:
+      summary: Mark notification read
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Notification marked read }
+  /notifications/read-all:
+    post:
+      summary: Mark all notifications read
+      responses:
+        '200': { description: All marked read }
+  /safety/reports:
+    post:
+      summary: Submit moderation report (urgent escalation on animal_abuse_or_neglect)
+      responses:
+        '201': { description: Report recorded }
+  /safety/blocks:
+    get:
+      summary: List accounts blocked by authenticated user
+      responses:
+        '200': { description: Blocked user list }
+    post:
+      summary: Block an account and remove follows
+      responses:
+        '201': { description: Account blocked }
+  /safety/blocks/{userId}:
+    delete:
+      summary: Unblock an account
+      parameters:
+        - in: path
+          name: userId
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Account unblocked }
+  /admin/reports:
+    get:
+      summary: Staff moderation report queue (moderator/admin only)
+      responses:
+        '200': { description: Prioritized report queue }
+        '403': { description: Non-staff forbidden }
+  /admin/reports/{id}/actions:
+    post:
+      summary: Resolve report and write immutable admin_audit_logs entry
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: Action applied and audited }
+        '403': { description: Non-staff forbidden }
+  /admin/audit-logs:
+    get:
+      summary: View staff moderation audit log
+      responses:
+        '200': { description: Cursor-paginated audit records }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum
+  schemas:
+    ErrorResponse:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+        errors: { type: object }
