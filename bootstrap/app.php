@@ -26,6 +26,10 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        $exceptions->shouldRenderJsonWhen(
+            fn (Request $request, Throwable $e): bool => $request->is('api/*') || $request->expectsJson()
+        );
+
         // Consistent machine-readable error bodies per PRD Section 8 API requirements.
         $exceptions->render(function (ValidationException $e, Request $request) {
             return response()->json([

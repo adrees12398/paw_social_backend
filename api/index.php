@@ -43,6 +43,12 @@ foreach ($serverlessDefaults as $key => $value) {
 
 require __DIR__ . '/../vendor/autoload.php';
 
+// Prevent Symfony/Laravel from treating '/api/index.php' as a '/api' base URL prefix
+// when Vercel routes all traffic through /api/index.php.
+$_SERVER['SCRIPT_NAME'] = '/index.php';
+$_SERVER['PHP_SELF'] = '/index.php';
+$_SERVER['SCRIPT_FILENAME'] = __DIR__ . '/../public/index.php';
+
 try {
     $app = require __DIR__ . '/../bootstrap/app.php';
     $app->useStoragePath('/tmp/storage');
