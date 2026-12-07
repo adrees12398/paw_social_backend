@@ -15,6 +15,10 @@
 /storage/framework/views/*
 !/storage/framework/views/.gitkeep
 /vendor
+/database/*.sqlite
+/storage/app/private/*
+!/storage/app/private/.gitkeep
+/storage/app/firebase-service-account.json
 .env
 .env.backup
 .env.production

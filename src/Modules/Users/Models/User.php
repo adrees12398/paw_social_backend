@@ -20,6 +20,7 @@ class User extends Authenticatable
     public $incrementing = false;
 
     protected $fillable = [
+        'firebase_uid',
         'email',
         'username',
         'display_name',

@@ -4,13 +4,37 @@ namespace Modules\Follows\Controllers;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Modules\Notifications\Services\FcmPushService;
 use Modules\Pets\Models\Pet;
 use Modules\Users\Models\User;
 
 class FollowController
 {
+    public function index(Request $request): JsonResponse
+    {
+        $userId = $request->user()->id;
+        $rows = DB::table('follows')
+            ->where('follower_user_id', $userId)
+            ->get(['target_type', 'target_id']);
+
+        $myPetIds = DB::table('pets')
+            ->where('owner_user_id', $userId)
+            ->whereNull('deleted_at')
+            ->pluck('id')
+            ->all();
+
+        $followers = $this->buildFollowersList($userId, $myPetIds);
+
+        return response()->json([
+            'followed_pet_ids' => $rows->where('target_type', 'pet')->pluck('target_id')->values()->all(),
+            'followed_user_ids' => $rows->where('target_type', 'user')->pluck('target_id')->values()->all(),
+            'followers' => $followers,
+        ]);
+    }
+
     public function follow(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -74,15 +98,17 @@ class FollowController
         ]);
 
         if ($inserted > 0 && $recipientUserId !== $followerId) {
-            DB::table('notifications')->insert([
-                'id' => (string) Str::uuid(),
-                'recipient_user_id' => $recipientUserId,
-                'actor_user_id' => $followerId,
-                'type' => 'follow',
-                'entity_type' => $targetType,
-                'entity_id' => $targetId,
-                'created_at' => now(),
-            ]);
+            $follower = $request->user();
+            $actorName = $follower->display_name ?: $follower->username;
+            FcmPushService::createAndSend(
+                recipientUserId: $recipientUserId,
+                actorUserId: $followerId,
+                type: 'follow',
+                entityType: $targetType,
+                entityId: $targetId,
+                title: $actorName,
+                body: "{$actorName} started following you on PawSocial!",
+            );
         }
 
         return response()->json([
@@ -124,24 +150,94 @@ class FollowController
             ], 403);
         }
 
-        $paginator = DB::table('follows')
+        $targetPetIds = DB::table('pets')
+            ->where('owner_user_id', $target->id)
+            ->whereNull('deleted_at')
+            ->when($request->user()?->id !== $target->id, fn ($q) => $q->where('visibility', '!=', 'private'))
+            ->pluck('id')
+            ->all();
+
+        $followers = $this->buildFollowersList($target->id, $targetPetIds);
+
+        return response()->json([
+            'data' => $followers,
+            'next_cursor' => null,
+        ]);
+    }
+
+    /**
+     * @param  array<int, string>  $petIds
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildFollowersList(string $userId, array $petIds): array
+    {
+        $rawFollowers = DB::table('follows')
             ->join('users', 'follows.follower_user_id', '=', 'users.id')
-            ->where('follows.target_type', 'user')
-            ->where('follows.target_id', $target->id)
             ->where('users.status', 'active')
+            ->where('follows.follower_user_id', '!=', $userId)
+            ->where(function ($q) use ($userId, $petIds): void {
+                $q->where(function ($uq) use ($userId): void {
+                    $uq->where('follows.target_type', 'user')
+                        ->where('follows.target_id', $userId);
+                });
+                if (!empty($petIds)) {
+                    $q->orWhere(function ($pq) use ($petIds): void {
+                        $pq->where('follows.target_type', 'pet')
+                            ->whereIn('follows.target_id', $petIds);
+                    });
+                }
+            })
             ->select([
                 'users.id',
                 'users.username',
                 'users.display_name',
+                'users.region_label',
+                'follows.target_type',
+                'follows.target_id',
                 'follows.created_at as followed_at',
             ])
             ->orderByDesc('follows.created_at')
             ->orderByDesc('users.id')
-            ->cursorPaginate(20);
+            ->limit(100)
+            ->get()
+            ->unique('id')
+            ->values();
 
-        return response()->json([
-            'data' => $paginator->items(),
-            'next_cursor' => $paginator->nextCursor()?->encode(),
-        ]);
+        if ($rawFollowers->isEmpty()) {
+            return [];
+        }
+
+        $followerIds = $rawFollowers->pluck('id')->all();
+        $followerPets = DB::table('pets')
+            ->whereIn('owner_user_id', $followerIds)
+            ->whereNull('deleted_at')
+            ->where('visibility', '!=', 'private')
+            ->orderBy('created_at')
+            ->get(['id', 'owner_user_id', 'name', 'species_slug', 'avatar_key'])
+            ->groupBy('owner_user_id');
+
+        return $rawFollowers->map(function ($row) use ($followerPets): array {
+            $firstPet = $followerPets->get($row->id)?->first();
+            $avatarKey = $firstPet?->avatar_key;
+            if (is_string($avatarKey) && str_starts_with($avatarKey, '/api/')) {
+                $avatarKey = url($avatarKey);
+            }
+
+            return [
+                'id' => $row->id,
+                'username' => $row->username,
+                'display_name' => $row->display_name,
+                'region_label' => $row->region_label,
+                'target_type' => $row->target_type,
+                'target_id' => $row->target_id,
+                'pet_id' => $firstPet?->id,
+                'pet_name' => $firstPet?->name,
+                'pet_species' => $firstPet?->species_slug,
+                'pet_avatar_key' => $avatarKey,
+                'followed_at' => $row->followed_at !== null
+                    ? Carbon::parse((string) $row->followed_at, 'UTC')->toIso8601String()
+                    : null,
+            ];
+        })->all();
     }
 }

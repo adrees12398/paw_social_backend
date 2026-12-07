@@ -20,7 +20,20 @@ class Comment extends Model
         'parent_comment_id',
         'body',
         'status',
+        'reaction_emoji',
+        'likes_count',
+        'is_edited',
+        'is_pinned',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'likes_count' => 'integer',
+            'is_edited' => 'boolean',
+            'is_pinned' => 'boolean',
+        ];
+    }
 
     public function author(): BelongsTo
     {

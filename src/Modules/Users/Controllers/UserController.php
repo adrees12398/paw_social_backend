@@ -9,6 +9,25 @@ use Modules\Users\Models\User;
 
 class UserController
 {
+    public function me(Request $request): JsonResponse
+    {
+        $user = $request->user();
+
+        return response()->json([
+            'id' => $user->id,
+            'firebase_uid' => $user->firebase_uid,
+            'email' => $user->email,
+            'username' => $user->username,
+            'display_name' => $user->display_name,
+            'bio' => $user->bio,
+            'region_label' => $user->region_label,
+            'locale' => $user->locale,
+            'visibility' => $user->visibility,
+            'role' => $user->role,
+            'created_at' => $user->created_at?->toIso8601String(),
+        ]);
+    }
+
     public function show(Request $request, string $id): JsonResponse
     {
         $target = User::findOrFail($id);

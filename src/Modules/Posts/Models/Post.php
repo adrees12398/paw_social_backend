@@ -27,12 +27,14 @@ class Post extends Model
         'status',
         'context_tag',
         'allow_cheers',
+        'shares_count',
     ];
 
     protected function casts(): array
     {
         return [
             'allow_cheers' => 'boolean',
+            'shares_count' => 'integer',
         ];
     }
 

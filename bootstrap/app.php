@@ -9,6 +9,7 @@ use Illuminate\Http\Exceptions\ThrottleRequestsException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Modules\Admin\Middleware\EnsureStaffRole;
+use Modules\Auth\Middleware\VerifyFirebaseOrSanctum;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -20,6 +21,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'staff' => EnsureStaffRole::class,
+            'auth.api' => VerifyFirebaseOrSanctum::class,
+            'auth.optional' => VerifyFirebaseOrSanctum::class . ':optional',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

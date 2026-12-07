@@ -26,8 +26,8 @@ class AdminModerationAuditTest extends TestCase
             'display_name' => 'Safety Mod',
             'password' => 'SecretPass1',
             'birth_date' => '1988-07-20',
-            'role' => 'moderator',
         ]);
+        $moderator->forceFill(['role' => 'moderator'])->save();
 
         $post = Post::create([
             'author_user_id' => $member->id,

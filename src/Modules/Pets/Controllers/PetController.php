@@ -11,9 +11,11 @@ class PetController
 {
     public function index(Request $request): JsonResponse
     {
-        $pets = Pet::where('owner_user_id', $request->user()->id)
+        $pets = Pet::with('milestones')
+            ->where('owner_user_id', $request->user()->id)
             ->orderBy('created_at')
-            ->get();
+            ->get()
+            ->map(fn (Pet $pet) => $this->serializePet($pet));
 
         return response()->json(['data' => $pets]);
     }
@@ -27,8 +29,13 @@ class PetController
             'birth_date' => ['nullable', 'date', 'before_or_equal:today'],
             'gender_optional' => ['nullable', 'string', 'max:24'],
             'bio' => ['nullable', 'string', 'max:250'],
+            'avatar_key' => ['nullable', 'string', 'max:255'],
             'visibility' => ['sometimes', 'in:public,followers_only,private'],
         ]);
+
+        if (isset($validated['avatar_key'])) {
+            $validated['avatar_key'] = $this->normalizeAvatarStorage($validated['avatar_key']);
+        }
 
         $pet = Pet::create([
             ...$validated,
@@ -36,7 +43,7 @@ class PetController
             'visibility' => $validated['visibility'] ?? 'public',
         ]);
 
-        return response()->json($pet, 201);
+        return response()->json($this->serializePet($pet), 201);
     }
 
     public function show(Request $request, string $id): JsonResponse
@@ -51,7 +58,7 @@ class PetController
             ], 403);
         }
 
-        return response()->json($pet);
+        return response()->json($this->serializePet($pet));
     }
 
     public function update(Request $request, string $id): JsonResponse
@@ -71,12 +78,17 @@ class PetController
             'birth_date' => ['nullable', 'date', 'before_or_equal:today'],
             'gender_optional' => ['nullable', 'string', 'max:24'],
             'bio' => ['nullable', 'string', 'max:250'],
+            'avatar_key' => ['nullable', 'string', 'max:255'],
             'visibility' => ['sometimes', 'in:public,followers_only,private'],
         ]);
 
+        if (isset($validated['avatar_key'])) {
+            $validated['avatar_key'] = $this->normalizeAvatarStorage($validated['avatar_key']);
+        }
+
         $pet->fill($validated)->save();
 
-        return response()->json($pet);
+        return response()->json($this->serializePet($pet));
     }
 
     public function destroy(Request $request, string $id): JsonResponse
@@ -117,5 +129,27 @@ class PetController
         ]);
 
         return response()->json($milestone, 201);
+    }
+
+    private function normalizeAvatarStorage(?string $avatarKey): ?string
+    {
+        if ($avatarKey === null || $avatarKey === '') {
+            return null;
+        }
+        if (preg_match('#^https?://[^/]+(/api/v1/media/[^/]+/file)$#', $avatarKey, $m) === 1) {
+            return $m[1];
+        }
+
+        return $avatarKey;
+    }
+
+    private function serializePet(Pet $pet): array
+    {
+        $data = $pet->toArray();
+        if (is_string($data['avatar_key'] ?? null) && str_starts_with($data['avatar_key'], '/api/')) {
+            $data['avatar_key'] = url($data['avatar_key']);
+        }
+
+        return $data;
     }
 }

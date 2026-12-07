@@ -26,7 +26,7 @@ Route::prefix('v1')->group(function () {
             Route::post('/verification/resend', [AuthController::class, 'resendVerification']);
         });
 
-        Route::middleware('auth:sanctum')->group(function () {
+        Route::middleware('auth.api')->group(function () {
             Route::post('/logout', [AuthController::class, 'logout']);
             Route::post('/refresh', [AuthController::class, 'refresh']);
             Route::post('/verification/verify', [AuthController::class, 'verifyEmail']);
@@ -34,21 +34,25 @@ Route::prefix('v1')->group(function () {
         });
     });
 
-    // Public discovery & guest-readable resources (auth guard defaults to sanctum for optional viewer resolution)
-    Route::get('/species', [DiscoveryController::class, 'species']);
-    Route::get('/explore', [DiscoveryController::class, 'explore']);
-    Route::get('/search', [DiscoveryController::class, 'search']);
-    Route::get('/hashtags/{tag}', [DiscoveryController::class, 'hashtag']);
-    Route::get('/feed', [FeedController::class, 'index']);
+    // Public discovery & guest-readable resources (auth optional for Firebase/Sanctum viewer context)
+    Route::middleware('auth.optional')->group(function () {
+        Route::get('/species', [DiscoveryController::class, 'species']);
+        Route::get('/explore', [DiscoveryController::class, 'explore']);
+        Route::get('/search', [DiscoveryController::class, 'search']);
+        Route::get('/hashtags/{tag}', [DiscoveryController::class, 'hashtag']);
+        Route::get('/feed', [FeedController::class, 'index']);
 
-    Route::get('/users/{id}', [UserController::class, 'show']);
-    Route::get('/users/{id}/followers', [FollowController::class, 'followers']);
-    Route::get('/pets/{id}', [PetController::class, 'show']);
-    Route::get('/posts/{id}', [PostController::class, 'show']);
-    Route::get('/posts/{id}/comments', [EngagementController::class, 'commentsIndex']);
+        Route::get('/users/{id}', [UserController::class, 'show'])->whereUuid('id');
+        Route::get('/users/{id}/followers', [FollowController::class, 'followers'])->whereUuid('id');
+        Route::get('/pets/{id}', [PetController::class, 'show']);
+        Route::get('/posts/{id}', [PostController::class, 'show']);
+        Route::get('/posts/{id}/comments', [EngagementController::class, 'commentsIndex']);
+        Route::get('/media/{id}/file', [MediaController::class, 'serveFile']);
+    });
 
-    // Authenticated guardian routes
-    Route::middleware('auth:sanctum')->group(function () {
+    // Protected authenticated routes (Firebase ID token or Sanctum token)
+    Route::middleware('auth.api')->group(function () {
+        Route::get('/users/me', [UserController::class, 'me']);
         Route::patch('/users/me', [UserController::class, 'updateMe']);
         Route::delete('/users/me', [UserController::class, 'destroyMe']);
         Route::post('/users/me/export', [UserController::class, 'requestExport']);
@@ -60,8 +64,9 @@ Route::prefix('v1')->group(function () {
         Route::post('/pets/{id}/milestones', [PetController::class, 'addMilestone'])->middleware('throttle:social-write');
 
         Route::prefix('media')->middleware('throttle:media-upload')->group(function () {
+            Route::post('/upload', [MediaController::class, 'uploadDirect']);
             Route::post('/upload-sessions', [MediaController::class, 'createUploadSession']);
-            Route::post('/{id}/complete', [MediaController::class, 'completeUpload']);
+            Route::post('/{id}/complete', [MediaController::class, 'complete']);
             Route::get('/{id}/status', [MediaController::class, 'status']);
         });
 
@@ -71,10 +76,18 @@ Route::prefix('v1')->group(function () {
         Route::middleware('throttle:social-write')->group(function () {
             Route::post('/posts/{id}/like', [EngagementController::class, 'like']);
             Route::delete('/posts/{id}/like', [EngagementController::class, 'unlike']);
-            Route::post('/posts/{id}/comments', [EngagementController::class, 'commentStore']);
-            Route::post('/posts/{id}/save', [EngagementController::class, 'savePost']);
-            Route::delete('/posts/{id}/save', [EngagementController::class, 'unsavePost']);
+            Route::post('/posts/{id}/save', [EngagementController::class, 'save']);
+            Route::delete('/posts/{id}/save', [EngagementController::class, 'unsave']);
+            Route::post('/posts/{id}/share', [EngagementController::class, 'share']);
 
+            Route::post('/posts/{id}/comments', [EngagementController::class, 'commentStore']);
+            Route::patch('/posts/{id}/comments/{commentId}', [EngagementController::class, 'commentUpdate']);
+            Route::delete('/posts/{id}/comments/{commentId}', [EngagementController::class, 'commentDestroy']);
+            Route::post('/posts/{id}/comments/{commentId}/react', [EngagementController::class, 'commentReact']);
+            Route::delete('/posts/{id}/comments/{commentId}/react', [EngagementController::class, 'commentUnreact']);
+            Route::post('/posts/{id}/comments/{commentId}/pin', [EngagementController::class, 'commentPin']);
+
+            Route::get('/follows', [FollowController::class, 'index']);
             Route::post('/follows', [FollowController::class, 'follow']);
             Route::delete('/follows/{targetType}/{targetId}', [FollowController::class, 'unfollow']);
         });
@@ -82,6 +95,8 @@ Route::prefix('v1')->group(function () {
         Route::get('/notifications', [NotificationController::class, 'index']);
         Route::patch('/notifications/{id}/read', [NotificationController::class, 'markRead']);
         Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead']);
+        Route::post('/notifications/device-tokens', [NotificationController::class, 'registerDeviceToken']);
+        Route::delete('/notifications/device-tokens', [NotificationController::class, 'unregisterDeviceToken']);
 
         Route::prefix('safety')->group(function () {
             Route::post('/reports', [SafetyController::class, 'report'])->middleware('throttle:safety-report');

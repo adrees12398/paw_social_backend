@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Modules\Pets\Models\Pet;
 use Modules\Posts\Models\Post;
+use Modules\Posts\Support\PostFormatter;
 use Modules\Users\Models\User;
 
 class DiscoveryController
@@ -43,7 +44,7 @@ class DiscoveryController
         $paginator = $query->cursorPaginate(20);
 
         return response()->json([
-            'data' => $paginator->items(),
+            'data' => PostFormatter::formatCollection($paginator->items(), $request->user()?->id),
             'next_cursor' => $paginator->nextCursor()?->encode(),
         ]);
     }
@@ -65,17 +66,28 @@ class DiscoveryController
 
         if ($type === 'all' || $type === 'pets') {
             $results['pets'] = Pet::query()
+                ->with('owner:id,display_name,username,region_label')
                 ->where('visibility', 'public')
                 ->when(!empty($blockedIds), fn ($q) => $q->whereNotIn('owner_user_id', $blockedIds))
                 ->when(!empty($validated['species']), fn ($q) => $q->where('species_slug', $validated['species']))
                 ->when($term !== '', function ($q) use ($term, $like) {
                     $q->where(function ($sub) use ($term, $like) {
                         $sub->where('name', $like, "%{$term}%")
-                            ->orWhere('breed_text', $like, "%{$term}%");
+                            ->orWhere('breed_text', $like, "%{$term}%")
+                            ->orWhere('handle', $like, "%{$term}%");
                     });
                 })
                 ->limit(15)
-                ->get(['id', 'owner_user_id', 'name', 'species_slug', 'breed_text', 'visibility']);
+                ->get(['id', 'owner_user_id', 'name', 'handle', 'species_slug', 'breed_text', 'bio', 'avatar_key', 'visibility'])
+                ->map(function (Pet $pet) {
+                    $row = $pet->toArray();
+                    if (is_string($row['avatar_key'] ?? null) && str_starts_with($row['avatar_key'], '/api/')) {
+                        $row['avatar_key'] = url($row['avatar_key']);
+                    }
+
+                    return $row;
+                })
+                ->values();
         }
 
         if ($type === 'all' || $type === 'users') {
@@ -145,7 +157,7 @@ class DiscoveryController
 
         return response()->json([
             'tag' => $hashtag->display_tag,
-            'data' => $paginator->items(),
+            'data' => PostFormatter::formatCollection($paginator->items(), $request->user()?->id),
             'next_cursor' => $paginator->nextCursor()?->encode(),
         ]);
     }
