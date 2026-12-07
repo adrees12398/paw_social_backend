@@ -1,6 +1,8 @@
 <?php
 
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\Schema;
 use Modules\Admin\Controllers\AdminModerationController;
 use Modules\Auth\Controllers\AuthController;
 use Modules\Comments\Controllers\EngagementController;
@@ -15,7 +17,60 @@ use Modules\Posts\Controllers\PostController;
 use Modules\Users\Controllers\UserController;
 
 Route::prefix('v1')->group(function () {
-    Route::get('/health', fn () => response()->json(['status' => 'ok', 'service' => 'pawsocial-api']));
+    Route::get('/health', function () {
+        $driver = (string) config('database.default', 'pgsql');
+        $conn = (array) config("database.connections.{$driver}", []);
+        $dbConfigured = $driver === 'sqlite'
+            ? !empty($conn['database'])
+            : (!empty($conn['url']) || (!empty($conn['host']) && !in_array($conn['host'], ['127.0.0.1', 'localhost'], true)));
+
+        $dbConnected = false;
+        $migrationsReady = false;
+        $dbStatus = $dbConfigured || app()->environment('local', 'testing') ? 'unknown' : 'not_configured';
+
+        if ($dbStatus !== 'not_configured') {
+            try {
+                DB::connection()->getPdo();
+                $dbConnected = true;
+                $migrationsReady = Schema::hasTable('users') && Schema::hasTable('species_taxonomy');
+                $dbStatus = $migrationsReady ? 'ok' : 'migrations_missing';
+            } catch (\Throwable $e) {
+                $msg = strtolower($e->getMessage());
+                $dbStatus = match (true) {
+                    str_contains($msg, 'could not find driver') => 'driver_missing',
+                    str_contains($msg, 'connection refused') => 'connection_refused',
+                    str_contains($msg, 'password authentication') || str_contains($msg, 'access denied') => 'auth_failed',
+                    str_contains($msg, 'does not exist') || str_contains($msg, 'unknown database') => 'unknown_database',
+                    str_contains($msg, 'ssl') => 'ssl_required',
+                    str_contains($msg, 'timed out') || str_contains($msg, 'timeout') => 'timeout',
+                    default => 'connection_error',
+                };
+            }
+        }
+
+        $appKeySet = filled(config('app.key'));
+
+        return response()->json([
+            'status' => 'ok',
+            'service' => 'pawsocial-api',
+            'ready' => $appKeySet && $dbConnected && $migrationsReady,
+            'checks' => [
+                'app_key_set' => $appKeySet,
+                'db_driver' => $driver,
+                'db_configured' => $dbConfigured,
+                'db_connected' => $dbConnected,
+                'db_status' => $dbStatus,
+                'migrations_ready' => $migrationsReady,
+                'extensions' => [
+                    'openssl' => extension_loaded('openssl'),
+                    'curl' => extension_loaded('curl'),
+                    'pdo_pgsql' => extension_loaded('pdo_pgsql'),
+                    'pdo_mysql' => extension_loaded('pdo_mysql'),
+                    'pdo_sqlite' => extension_loaded('pdo_sqlite'),
+                ],
+            ],
+        ]);
+    });
 
     // Auth endpoints
     Route::prefix('auth')->group(function () {
