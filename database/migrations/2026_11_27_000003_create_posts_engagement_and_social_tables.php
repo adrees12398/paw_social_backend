@@ -57,6 +57,9 @@ return new class extends Migration
             $table->timestampsTz();
 
             $table->index(['post_id', 'created_at']);
+        });
+
+        Schema::table('comments', function (Blueprint $table) {
             $table->foreign('parent_comment_id')->references('id')->on('comments')->nullOnDelete();
         });
 
